@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Password Strength Checker — Weak / Strong</title>
+  <style>
+    :root{
+      --bg:#0b0f13; --card:#0f1720; --muted:#98a0ad; --accent:#7c3aed; --good:#22c55e; --bad:#ef4444;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;color:#e6eef8;background:linear-gradient(180deg,#050608 0%,#071018 100%);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+    .card{width:100%;max-width:720px;background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));border-radius:14px;padding:22px;box-shadow:0 8px 30px rgba(2,6,23,0.7);border:1px solid rgba(255,255,255,0.03)}
+    h1{margin:0 0 6px;font-size:20px}
+    p.lead{margin:0 0 18px;color:var(--muted)}
+
+    .row{display:flex;gap:12px;align-items:center}
+    .input-wrap{flex:1}
+    input[type="password"], input[type="text"]{width:100%;padding:12px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit;font-size:15px}
+    .controls{display:flex;gap:8px}
+    button{background:transparent;border:1px solid rgba(255,255,255,0.04);padding:8px 10px;border-radius:10px;color:var(--muted);cursor:pointer}
+    button.primary{background:linear-gradient(90deg,var(--accent),#6e44ff);border:0;color:white}
+
+    .meter{height:12px;background:rgba(255,255,255,0.04);border-radius:8px;overflow:hidden;margin:14px 0}
+    .meter > i{display:block;height:100%;width:0%;transition:width .2s ease,background-color .2s ease}
+
+    .label{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:13px}
+    .criteria{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-top:12px}
+    .crit{display:flex;gap:8px;align-items:center;padding:8px;border-radius:8px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.02)}
+    .dot{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.06)}
+    .dot.ok{background:var(--good);box-shadow:0 0 8px rgba(34,197,94,0.18)}
+    .dot.warn{background:var(--accent)}
+    .dot.bad{background:var(--bad)}
+    .suggest{margin-top:12px;color:var(--muted);font-size:13px}
+
+    .footer{display:flex;justify-content:space-between;align-items:center;margin-top:18px;color:var(--muted);font-size:13px}
+
+    /* Responsive */
+    @media (max-width:560px){.row{flex-direction:column;align-items:stretch}.controls{justify-content:space-between} }
+  </style>
+</head>
+<body>
+  <div class="card" role="main">
+    <h1>Password Strength Checker</h1>
+    <div class="row">
+      <div class="input-wrap">
+        <label for="pwd" style="font-size:13px;color:var(--muted);">Enter password</label>
+        <input id="pwd" type="password" inputmode="text" autocomplete="new-password" aria-describedby="strengthLabel" placeholder="Type a password...">
+      </div>
+      <div class="controls">
+        <button id="toggle" title="Show / hide password">Show</button>
+        <button id="copy" title="Copy password to clipboard">Copy</button>
+      </div>
+    </div>
+
+    <div class="meter" aria-hidden="true"><i id="meterBar"></i></div>
+    <div class="label"><span id="strengthLabel">Strength: —</span><span id="scoreLabel">0 / 5</span></div>
+
+    <div class="criteria" aria-hidden="false">
+      <div class="crit"><div id="c-length" class="dot"></div><div>8+ characters</div></div>
+      <div class="crit"><div id="c-upper" class="dot"></div><div>Uppercase letter</div></div>
+      <div class="crit"><div id="c-lower" class="dot"></div><div>Lowercase letter</div></div>
+      <div class="crit"><div id="c-number" class="dot"></div><div>Number / digit</div></div>
+      <div class="crit"><div id="c-symbol" class="dot"></div><div>Symbol (e.g. !@#)</div></div>
+      <div class="crit"><div id="c-common" class="dot"></div><div>Not a common password</div></div>
+    </div>
+
+    <div class="suggest" id="suggestions" aria-live="polite">Suggestions will appear here.</div>
+
+    <div class="footer">
+      <div>Privacy: checks run locally</div>
+      <div><button id="generate" class="primary">Generate strong password</button></div>
+    </div>
+  </div>
+
+  <script>
+    // Small privacy-friendly list of very common passwords (keeps the file small).
+    const COMMON = new Set(['123456','password','123456789','12345678','qwerty','abc123','111111','1234567','iloveyou','admin','letmein','welcome']);
+
+    const pwd = document.getElementById('pwd');
+    const meterBar = document.getElementById('meterBar');
+    const strengthLabel = document.getElementById('strengthLabel');
+    const scoreLabel = document.getElementById('scoreLabel');
+    const suggestions = document.getElementById('suggestions');
+    const toggle = document.getElementById('toggle');
+    const copyBtn = document.getElementById('copy');
+    const genBtn = document.getElementById('generate');
+
+    const dots = {
+      length: document.getElementById('c-length'),
+      upper: document.getElementById('c-upper'),
+      lower: document.getElementById('c-lower'),
+      number: document.getElementById('c-number'),
+      symbol: document.getElementById('c-symbol'),
+      common: document.getElementById('c-common')
+    };
+
+    function evaluatePassword(p){
+      // Score from 0..5
+      if(!p || p.length===0) return {score:0, checks:{}};
+      const checks = {};
+      checks.length = p.length >= 8;
+      checks.upper = /[A-Z]/.test(p);
+      checks.lower = /[a-z]/.test(p);
+      checks.number = /[0-9]/.test(p);
+      checks.symbol = /[^A-Za-z0-9]/.test(p);
+      checks.common = !COMMON.has(p.toLowerCase());
+
+      // base score is sum of positive checks
+      let score = 0;
+      score += checks.length ? 1 : 0;
+      score += checks.upper ? 1 : 0;
+      score += checks.lower ? 1 : 0;
+      score += checks.number ? 1 : 0;
+      score += checks.symbol ? 1 : 0;
+
+      // penalize if exactly a common password
+      if(!checks.common) score = Math.min(score,1);
+
+      // Extra minor boost if length is very long
+      if(p.length >= 16 && score >= 3) score = Math.min(5, score + 1);
+
+      return {score, checks};
+    }
+
+    function updateUI(){
+      const p = pwd.value;
+      const {score, checks} = evaluatePassword(p);
+
+      // Update meter width and color
+      const pct = (score/5)*100;
+      meterBar.style.width = pct + '%';
+      if(score <= 1) meterBar.style.backgroundColor = 'var(--bad)';
+      else if(score <= 3) meterBar.style.backgroundColor = 'var(--accent)';
+      else meterBar.style.backgroundColor = 'var(--good)';
+
+      const labels = ['Very weak','Weak','Okay','Moderate','Strong','Very strong'];
+      strengthLabel.textContent = 'Strength: ' + labels[score];
+      scoreLabel.textContent = score + ' / 5';
+
+      // Update criteria dots
+      for(const k in dots){
+        const el = dots[k];
+        const passed = checks[k] === true;
+        el.classList.remove('ok','warn','bad');
+        if(k === 'common'){
+          if(checks.common) el.classList.add('ok'); else el.classList.add('bad');
+        } else {
+          if(passed) el.classList.add('ok'); else el.classList.add('warn');
+        }
+      }
+
+      // Suggestions
+      const sug = [];
+      if(!p || p.length===0) sug.push('Type a password to get feedback.');
+      else {
+        if(!checks.length) sug.push('Make it at least 8 characters long.');
+        if(p.length > 0 && p.length < 16 && !p.includes(' ')) sug.push('Use a longer passphrase (3+ random words is great).');
+        if(!checks.lower) sug.push('Add lowercase letters.');
+        if(!checks.upper) sug.push('Add uppercase letters.');
+        if(!checks.number) sug.push('Include digits (0-9).');
+        if(!checks.symbol) sug.push('Include symbols like !@#$%^&*.');
+        if(!checks.common) sug.push('Avoid common passwords like "123456" or "password".');
+        if(checks.length && checks.lower && checks.upper && checks.number && checks.symbol && checks.common && p.length >= 12) sug.push('Nice! This looks strong.');
+      }
+      suggestions.innerHTML = sug.map(s=>`<div>• ${s}</div>`).join('');
+    }
+
+    pwd.addEventListener('input', updateUI);
+    window.addEventListener('load', updateUI);
+
+    toggle.addEventListener('click', ()=>{
+      if(pwd.type === 'password'){ pwd.type='text'; toggle.textContent='Hide'; }
+      else { pwd.type='password'; toggle.textContent='Show'; }
+      pwd.focus();
+    });
+
+    copyBtn.addEventListener('click', async ()=>{
+      try{
+        if(!pwd.value) return;
+        await navigator.clipboard.writeText(pwd.value);
+        copyBtn.textContent = 'Copied';
+        setTimeout(()=>copyBtn.textContent='Copy',1200);
+      }catch(e){
+        copyBtn.textContent='Unable';
+        setTimeout(()=>copyBtn.textContent='Copy',1200);
+      }
+    });
+
+    genBtn.addEventListener('click', ()=>{
+      // Simple generator: 3 words + number + symbol
+      const words = ['orbit','luna','cipher','nebula','echo','matrix','apollo','sage','pixel','quantum','river','delta'];
+      function pick(){return words[Math.floor(Math.random()*words.length)];}
+      const pass = `${pick()}-${pick()}-${pick()}${Math.floor(Math.random()*90+10)}${['!','#','@','?'][Math.floor(Math.random()*4)]}`;
+      pwd.value = pass;
+      updateUI();
+      pwd.focus();
+    });
+
+    // Accessibility: allow Enter to generate if focused on generate button
+    genBtn.addEventListener('keydown', (e)=>{ if(e.key === 'Enter') genBtn.click(); });
+  </script>
+</body>
+</html>
